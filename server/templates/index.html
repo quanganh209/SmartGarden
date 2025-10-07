@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>SmartGarden Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    .card { background:#fff; border-radius:16px; box-shadow:0 8px 24px rgba(0,0,0,.06); padding:18px }
+    .metric { font-size:32px; font-weight:700 }
+    .metric-label { color:#6b7280; font-size:12px }
+    .badge { display:inline-block; font-size:12px; padding:2px 8px; border-radius:9999px; background:#dcfce7; color:#166534 }
+    .badge-gray { background:#e5e7eb; color:#374151 }
+    .grid-main { display:grid; grid-template-columns: repeat(1,minmax(0,1fr)); gap:16px }
+    @media (min-width:768px){ .grid-main { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+    .chart-card { height:340px }
+    .nodata { color:#6b7280; font-size:14px; text-align:center; padding:12px 0; }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900 min-h-screen">
+  <!-- STATUS BAR -->
+  <div id="statusBar" class="hidden bg-yellow-50 border-b border-yellow-200 text-yellow-900">
+    <div class="max-w-7xl mx-auto px-4 md:px-6 py-2 text-sm flex flex-wrap gap-3 items-center">
+      <span id="dbState">Đang kiểm tra DB…</span>
+      <span id="bufState" class="hidden">• Đang đệm <b id="bufCount">0</b> bản ghi</span>
+      <span id="errState" class="hidden">• Lỗi gần nhất: <span id="errText"></span></span>
+    </div>
+  </div>
+
+  <header class="max-w-7xl mx-auto px-4 md:px-6 py-6">
+    <h1 class="text-3xl font-bold">🌿 SmartGarden</h1>
+    <p class="text-gray-600">Chỉ số hiện tại & biểu đồ theo Ngày/Giờ/Phút/Giây (giờ địa phương)</p>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 md:px-6 pb-16 space-y-6">
+    <!-- Metrics -->
+    <section class="grid-main">
+      <div class="card">
+        <div class="flex items-baseline gap-2">
+          <div class="metric" id="temp">—</div>
+          <span class="badge badge-gray hidden" id="staleBadge">Mất kết nối thiết bị</span>
+        </div>
+        <div class="metric-label">Nhiệt độ (°C)</div>
+      </div>
+      <div class="card">
+        <div class="metric" id="hum">—</div>
+        <div class="metric-label">Độ ẩm không khí (%)</div>
+      </div>
+      <div class="card">
+        <div class="flex items-baseline gap-2">
+          <div class="metric" id="soil">—</div>
+          <span class="badge" id="pumpBadge" style="display:none">Bơm đang chạy</span>
+        </div>
+        <div class="metric-label">Độ ẩm đất (%)</div>
+      </div>
+      <div class="card">
+        <div class="metric" id="light">—</div>
+        <div class="metric-label">Trạng thái ánh sáng</div>
+      </div>
+    </section>
+
+    <!-- Controls -->
+    <section class="card">
+      <div class="flex flex-col md:flex-row md:items-end gap-4">
+        <div>
+          <label class="block text-sm font-medium text-gray-700">Khoảng thời gian</label>
+          <div class="flex gap-2">
+            <input id="from" type="datetime-local" class="border rounded px-3 py-2"/>
+            <input id="to"   type="datetime-local" class="border rounded px-3 py-2"/>
+          </div>
+          <p class="text-xs text-gray-500 mt-1">Mặc định: 24 giờ gần nhất (riêng “Giây” sẽ auto lấy 5 phút gần nhất).</p>
+        </div>
+
+        <div>
+          <label class="block text-sm font-medium text-gray-700">Độ chi tiết</label>
+          <select id="bucket" class="border rounded px-3 py-2">
+            <option value="day">Ngày</option>
+            <option value="hour" selected>Giờ</option>
+            <option value="minute">Phút</option>
+            <option value="second">Giây (stepped)</option>
+          </select>
+        </div>
+
+        <div class="flex items-center gap-3 ml-auto">
+          <div class="flex items-center gap-2">
+            <input id="autoReload" type="checkbox" class="h-4 w-4" checked />
+            <label for="autoReload" class="text-sm">Tự reload</label>
+          </div>
+          <select id="reloadEvery" class="border rounded px-3 py-2">
+            <option value="2000">2s</option>
+            <option value="5000" selected>5s</option>
+            <option value="10000">10s</option>
+            <option value="30000">30s</option>
+          </select>
+          <button id="apply" class="px-4 py-2 rounded-xl bg-gray-900 text-white hover:opacity-90">
+            Áp dụng
+          </button>
+        </div>
+      </div>
+      <div id="info" class="text-xs text-gray-500 mt-2"></div>
+    </section>
+
+    <!-- Charts -->
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="card chart-card">
+        <canvas id="tempChart"></canvas>
+        <div id="tempEmpty" class="nodata" style="display:none">Chưa có dữ liệu</div>
+      </div>
+      <div class="card chart-card">
+        <canvas id="humChart"></canvas>
+        <div id="humEmpty" class="nodata" style="display:none">Chưa có dữ liệu</div>
+      </div>
+      <div class="card chart-card">
+        <canvas id="soilChart"></canvas>
+        <div id="soilEmpty" class="nodata" style="display:none">Chưa có dữ liệu</div>
+      </div>
+    </section>
+  </main>
+
+<script>
+  // ===== Helpers =====
+  function pad(n){ return String(n).padStart(2,'0'); }
+  function toLocalInputValue(d){
+    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  function setDefaultRange24h() {
+    const now = new Date();
+    const from = new Date(now.getTime() - 24*3600*1000);
+    document.getElementById('to').value   = toLocalInputValue(now);
+    document.getElementById('from').value = toLocalInputValue(from);
+  }
+  function getRangeISO() {
+    const fromVal = document.getElementById('from').value;
+    const toVal   = document.getElementById('to').value;
+    return {
+      fromISO: new Date(fromVal).toISOString(),
+      toISO:   new Date(toVal).toISOString()
+    };
+  }
+  // Parse MySQL datetime (không lệch múi giờ)
+  function parseBucketLocal(s){
+    if (!s) return new Date();
+    const [dpart, tpart='00:00:00'] = s.trim().split(' ');
+    const [y,m,d] = dpart.split('-').map(Number);
+    const [hh,mm,ss=0] = tpart.split(':').map(Number);
+    return new Date(y,(m||1)-1,d||1,hh||0,mm||0,ss||0);
+  }
+  function fmtLocalLabel(mysqlBucket){
+    const d = parseBucketLocal(mysqlBucket);
+    return d.toLocaleString('vi-VN', { hour12:false });
+  }
+  async function fetchJSON(url){
+    return fetch(url,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
+  }
+
+  // ===== Elements =====
+  const $temp = document.getElementById('temp');
+  const $hum = document.getElementById('hum');
+  const $soil = document.getElementById('soil');
+  const $light = document.getElementById('light');
+  const $pumpBadge = document.getElementById('pumpBadge');
+  const $stale = document.getElementById('staleBadge');
+  const $bucket = document.getElementById('bucket');
+  const $apply = document.getElementById('apply');
+  const $info = document.getElementById('info');
+  const $auto = document.getElementById('autoReload');
+  const $every = document.getElementById('reloadEvery');
+
+  // ===== Charts =====
+  function makeLine(canvas, label){
+    return new Chart(canvas.getContext('2d'), {
+      type: 'line',
+      data: { labels: [], datasets: [{ label, data: [], tension: .25, fill: false, borderWidth: 2, pointRadius: 2 }] },
+      options: { 
+        responsive:true, maintainAspectRatio:false, animation:false,
+        interaction:{mode:'index',intersect:false},
+        scales:{ x:{ ticks:{ autoSkip:true, maxTicksLimit:12 } }, y:{ beginAtZero:false } }
+      }
+    });
+  }
+  const tempChart = makeLine(document.getElementById('tempChart'), 'Nhiệt độ (°C)');
+  const humChart  = makeLine(document.getElementById('humChart'),  'Độ ẩm không khí (%)');
+  const soilChart = makeLine(document.getElementById('soilChart'), 'Độ ẩm đất (%)');
+
+  function applySecondStyle(chart){
+    // Kiểu stepped cho dữ liệu theo giây: rõ ràng, ít rung
+    const ds = chart.data.datasets[0];
+    ds.stepped = true;
+    ds.tension = 0;
+    ds.pointRadius = 0;
+    ds.borderWidth = 2;
+    chart.options.scales.x.ticks.maxTicksLimit = 15;
+  }
+  function applyDefaultStyle(chart){
+    const ds = chart.data.datasets[0];
+    ds.stepped = false;
+    ds.tension = .25;
+    ds.pointRadius = 2;
+    ds.borderWidth = 2;
+    chart.options.scales.x.ticks.maxTicksLimit = 12;
+  }
+
+  function toggleEmpty(canvasId, emptyId, hasData){
+    document.getElementById(canvasId).style.display = hasData ? 'block':'none';
+    document.getElementById(emptyId).style.display  = hasData ? 'none':'block';
+  }
+
+  // ===== Current metrics =====
+  const STALE_SECONDS = 90;
+  async function loadCurrent(){
+    const j = await fetchJSON('/api/current');
+    if (!j) return;
+    const stale = (typeof j.age_seconds === 'number') && (j.age_seconds > STALE_SECONDS);
+    $stale?.classList.toggle('hidden', !stale);
+    if (!stale) {
+      if (j.temperature != null) $temp.textContent = Number(j.temperature).toFixed(1);
+      if (j.humidity != null)    $hum.textContent  = Number(j.humidity).toFixed(0);
+      if (j.soil_moisture != null) $soil.textContent = Number(j.soil_moisture).toFixed(0);
+      if (j.light_state === 1) $light.textContent = 'Sáng';
+      else if (j.light_state === 0) $light.textContent = 'Tối';
+      else $light.textContent = '—';
+      if ($pumpBadge) $pumpBadge.style.display = (j.pump_on === 1) ? 'inline-block' : 'none';
+    }
+  }
+
+  // ===== History charts =====
+  const SECOND_WINDOW_MINUTES = 5;   // cửa sổ hiển thị khi bucket=second
+  function clampSecondWindow(range){
+    const now = new Date();
+    const fromMin = new Date(now.getTime() - SECOND_WINDOW_MINUTES*60*1000);
+    const from = new Date(range.fromISO);
+    const to   = new Date(range.toISO);
+    // nếu người dùng chọn khoảng quá dài, tự động co về 5 phút gần nhất
+    if ((to - from) > SECOND_WINDOW_MINUTES*60*1000) {
+      return { fromISO: fromMin.toISOString(), toISO: now.toISOString() };
+    }
+    return range;
+  }
+
+  async function loadHistory(){
+    // luôn kéo "to" = thời điểm hiện tại (local) để realtime mượt
+    document.getElementById('to').value = toLocalInputValue(new Date());
+
+    let b = $bucket.value;
+    let range = getRangeISO();
+    if (b === 'second') range = clampSecondWindow(range);
+
+    const url = new URL('/api/history', window.location.origin);
+    url.searchParams.set('from', range.fromISO);
+    url.searchParams.set('to', range.toISO);
+    url.searchParams.set('bucket', b);
+
+    const rows = await fetchJSON(url);
+    if (!rows) return;
+
+    // chọn style
+    const charts = [tempChart, humChart, soilChart];
+    if (b === 'second') charts.forEach(applySecondStyle); else charts.forEach(applyDefaultStyle);
+
+    const labels = rows.map(r => fmtLocalLabel(r.bucket_start));
+    const temps  = rows.map(r => (r.avg_temp == null ? null : Number(r.avg_temp)));
+    const hums   = rows.map(r => (r.avg_hum  == null ? null : Number(r.avg_hum)));
+    const soils  = rows.map(r => (r.avg_soil == null ? null : Number(r.avg_soil)));
+    const has = rows.length > 0;
+
+    tempChart.data.labels = labels; tempChart.data.datasets[0].data = temps; tempChart.update('none');
+    humChart.data.labels  = labels; humChart.data.datasets[0].data  = hums;  humChart.update('none');
+    soilChart.data.labels = labels; soilChart.data.datasets[0].data = soils; soilChart.update('none');
+
+    toggleEmpty('tempChart','tempEmpty',has);
+    toggleEmpty('humChart','humEmpty',has);
+    toggleEmpty('soilChart','soilEmpty',has);
+
+    const spanMin = Math.round((new Date(range.toISO) - new Date(range.fromISO))/60000);
+    $info.textContent = has ? `Điểm: ${rows.length} • Bucket: ${b} • Khoảng: ~${spanMin} phút` : `Chưa có dữ liệu trong khoảng này.`;
+  }
+
+  // ===== Auto reload control =====
+  let timerCurrent = null;
+  let timerHistory = null;
+
+  function startTimers(){
+    stopTimers();
+    // Current luôn 2s để phát hiện stale nhanh
+    timerCurrent = setInterval(loadCurrent, 2000);
+
+    // History theo cấu hình / hoặc ép 2s nếu đang ở chế độ Giây
+    const base = Number($every.value || 5000);
+    const interval = ($bucket.value === 'second') ? 2000 : base;
+    timerHistory = setInterval(loadHistory, interval);
+  }
+  function stopTimers(){
+    if (timerCurrent) clearInterval(timerCurrent);
+    if (timerHistory) clearInterval(timerHistory);
+    timerCurrent = timerHistory = null;
+  }
+  function syncTimers(){
+    if ($auto.checked) startTimers(); else stopTimers();
+  }
+
+  // ===== Events & Init =====
+  document.getElementById('apply').addEventListener('click', ()=>{ loadHistory(); syncTimers(); });
+  $bucket.addEventListener('change', ()=>{ loadHistory(); syncTimers(); });
+  $every.addEventListener('change', syncTimers);
+  $auto.addEventListener('change', syncTimers);
+
+  setDefaultRange24h();
+  (async () => { 
+    await loadCurrent(); 
+    await loadHistory(); 
+    syncTimers(); 
+  })();
+</script>
+</body>
+</html>
