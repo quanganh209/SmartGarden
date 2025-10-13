@@ -16,10 +16,40 @@
     @media (min-width:768px){ .grid-main { grid-template-columns: repeat(4,minmax(0,1fr)); } }
     .chart-card { height:340px }
     .nodata { color:#6b7280; font-size:14px; text-align:center; padding:12px 0; }
+    .chat-container { max-height:500px; display:flex; flex-direction:column; }
+    .chat-messages { flex:1; overflow-y:auto; padding:12px; background:#f9fafb; border-radius:8px; margin-bottom:12px; }
+    .chat-msg { margin-bottom:12px; padding:8px 12px; border-radius:8px; max-width:85%; }
+    .chat-msg.user { background:#3b82f6; color:#fff; margin-left:auto; }
+    .chat-msg.assistant { background:#fff; border:1px solid #e5e7eb; line-height:1.6; }
+    .chat-msg.assistant strong { color:#1f2937; font-weight:600; }
+    .chat-msg.assistant p { margin:8px 0; }
+    .chat-msg.assistant h1,.chat-msg.assistant h2,.chat-msg.assistant h3,.chat-msg.assistant h4 { font-weight:700; margin:10px 0 6px }
+    .chat-msg.assistant h1{font-size:1.5rem}.chat-msg.assistant h2{font-size:1.25rem}.chat-msg.assistant h3{font-size:1.125rem}.chat-msg.assistant h4{font-size:1rem}
+    .chat-msg.assistant code { background:#f3f4f6; padding:1px 4px; border-radius:4px; font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size:.875em }
+    .chat-msg.assistant pre code { display:block; padding:12px; overflow:auto }
+    .chat-msg.assistant ul,.chat-msg.assistant ol { margin:8px 0 8px 18px }
+    .advice-list { list-style:none; padding:0; margin:12px 0; }
+    .advice-list li { padding:8px 12px; margin:6px 0; border-radius:6px; background:#f9fafb; position:relative; padding-left:40px; }
+    .advice-list li::before { position:absolute; left:12px; top:8px; font-size:18px; }
+    .advice-list li.urgent { background:#fef2f2; border-left:3px solid #dc2626; color:#991b1b; }
+    .advice-list li.urgent::before { content:'⚠️'; }
+    .advice-list li.water { background:#f0f9ff; border-left:3px solid #0284c7; color:#0369a1; }
+    .advice-list li.water::before { content:'💧'; }
+    .advice-list li.light { background:#fffbeb; border-left:3px solid #f59e0b; color:#d97706; }
+    .advice-list li.light::before { content:'☀️'; }
+    .advice-list li.rain { background:#e0f2fe; border-left:3px solid #0ea5e9; color:#075985; }
+    .advice-list li.rain::before { content:'🌧️'; }
+    .advice-list li.protect { background:#faf5ff; border-left:3px solid #7c3aed; color:#6d28d9; }
+    .advice-list li.protect::before { content:'🛡️'; }
+    .advice-list li.nutrient { background:#f0fdf4; border-left:3px solid #16a34a; color:#15803d; }
+    .advice-list li.nutrient::before { content:'🌿'; }
+    .advice-list li.default { background:#f9fafb; border-left:3px solid #6b7280; color:#374151; }
+    .advice-list li.default::before { content:'•'; }
+    .chat-input-area { display:flex; gap:8px; }
+    .typing-indicator { color:#6b7280; font-size:13px; font-style:italic; }
   </style>
 </head>
 <body class="bg-gray-50 text-gray-900 min-h-screen">
-  <!-- STATUS BAR -->
   <div id="statusBar" class="hidden bg-yellow-50 border-b border-yellow-200 text-yellow-900">
     <div class="max-w-7xl mx-auto px-4 md:px-6 py-2 text-sm flex flex-wrap gap-3 items-center">
       <span id="dbState">Đang kiểm tra DB…</span>
@@ -34,7 +64,28 @@
   </header>
 
   <main class="max-w-7xl mx-auto px-4 md:px-6 pb-16 space-y-6">
-    <!-- Metrics -->
+    <section class="card">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-lg font-semibold">🌤️ Dự báo thời tiết 7 ngày</h2>
+        <div class="flex gap-2 items-center">
+          <select id="provinceSelect" class="border rounded px-3 py-1.5 text-sm">
+            <option>Hà Nội</option>
+            <option>TP. Hồ Chí Minh</option>
+            <option>Đà Nẵng</option>
+            <option>Hải Phòng</option>
+            <option>Cần Thơ</option>
+            <option>Huế</option>
+            <option>Nha Trang</option>
+            <option>Đà Lạt</option>
+          </select>
+          <button id="loadWeatherBtn" class="px-3 py-1.5 text-sm bg-blue-500 text-white rounded hover:bg-blue-600">Tải</button>
+        </div>
+      </div>
+      <div id="weatherCurrent" class="mb-4"></div>
+      <div id="weatherForecast" class="grid grid-cols-2 md:grid-cols-7 gap-2"></div>
+      <div id="weatherError" class="text-red-600 text-sm hidden"></div>
+    </section>
+
     <section class="grid-main">
       <div class="card">
         <div class="flex items-baseline gap-2">
@@ -60,7 +111,6 @@
       </div>
     </section>
 
-    <!-- Controls -->
     <section class="card">
       <div class="flex flex-col md:flex-row md:items-end gap-4">
         <div>
@@ -101,7 +151,6 @@
       <div id="info" class="text-xs text-gray-500 mt-2"></div>
     </section>
 
-    <!-- Charts -->
     <section class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div class="card chart-card">
         <canvas id="tempChart"></canvas>
@@ -116,10 +165,51 @@
         <div id="soilEmpty" class="nodata" style="display:none">Chưa có dữ liệu</div>
       </div>
     </section>
+
+    <section class="card">
+      <h2 class="text-lg font-semibold mb-3">🤖 Trợ lý AI - Tư vấn chăm sóc cây trồng</h2>
+      <div class="mb-3 flex gap-3">
+        <div class="flex-1">
+          <label class="block text-xs text-gray-600 mb-1">Loại cây trồng</label>
+          <input id="plantType" type="text" value="cây rau ăn lá" 
+                 class="w-full border rounded px-3 py-2 text-sm" 
+                 placeholder="Ví dụ: rau cải, cà chua, hoa hồng..."/>
+        </div>
+        <div class="flex-1">
+          <label class="block text-xs text-gray-600 mb-1">Vị trí (sử dụng vị trí đã chọn ở dự báo thời tiết)</label>
+          <input id="chatProvince" type="text" readonly 
+                 class="w-full border rounded px-3 py-2 text-sm bg-gray-50 cursor-not-allowed" 
+                 placeholder="Chọn tỉnh ở mục dự báo thời tiết"/>
+        </div>
+      </div>
+      
+      <div class="chat-container">
+        <div id="chatMessages" class="chat-messages">
+          <div class="chat-msg assistant">
+            Xin chào! Tôi là trợ lý AI của SmartGarden. Tôi sẽ giúp bạn chăm sóc cây trồng dựa trên dữ liệu cảm biến và dự báo thời tiết. Hãy hỏi tôi bất cứ điều gì! 🌱
+          </div>
+        </div>
+        
+        <div class="chat-input-area">
+          <input id="chatInput" type="text" 
+                 class="flex-1 border rounded px-3 py-2 text-sm" 
+                 placeholder="Hỏi về cách chăm sóc cây, tưới nước, phòng bệnh..."
+                 onkeypress="if(event.key==='Enter') sendChatMessage()"/>
+          <button onclick="sendChatMessage()" 
+                  class="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700">
+            Gửi
+          </button>
+          <button onclick="clearChat()" 
+                  class="px-4 py-2 bg-gray-400 text-white rounded hover:bg-gray-500">
+            Xóa
+          </button>
+        </div>
+        <div id="chatError" class="text-red-600 text-sm mt-2 hidden"></div>
+      </div>
+    </section>
   </main>
 
 <script>
-  // ===== Helpers =====
   function pad(n){ return String(n).padStart(2,'0'); }
   function toLocalInputValue(d){
     return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -133,12 +223,8 @@
   function getRangeISO() {
     const fromVal = document.getElementById('from').value;
     const toVal   = document.getElementById('to').value;
-    return {
-      fromISO: new Date(fromVal).toISOString(),
-      toISO:   new Date(toVal).toISOString()
-    };
+    return { fromISO: new Date(fromVal).toISOString(), toISO:   new Date(toVal).toISOString() };
   }
-  // Parse MySQL datetime (không lệch múi giờ)
   function parseBucketLocal(s){
     if (!s) return new Date();
     const [dpart, tpart='00:00:00'] = s.trim().split(' ');
@@ -154,7 +240,6 @@
     return fetch(url,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
   }
 
-  // ===== Elements =====
   const $temp = document.getElementById('temp');
   const $hum = document.getElementById('hum');
   const $soil = document.getElementById('soil');
@@ -167,7 +252,86 @@
   const $auto = document.getElementById('autoReload');
   const $every = document.getElementById('reloadEvery');
 
-  // ===== Charts =====
+  const WMO_TEXT = {
+    0:"Trời quang",1:"Ít mây",2:"Có mây",3:"Nhiều mây",
+    45:"Sương mù",48:"Sương mù đóng băng",
+    51:"Mưa phùn nhẹ",53:"Mưa phùn",55:"Mưa phùn dày",
+    61:"Mưa nhẹ",63:"Mưa vừa",65:"Mưa to",
+    71:"Tuyết nhẹ",73:"Tuyết vừa",75:"Tuyết to",
+    80:"Mưa rào nhẹ",81:"Mưa rào",82:"Mưa rào mạnh",
+    95:"Dông",96:"Dông (mưa đá)",99:"Dông mạnh"
+  };
+  function wmoEmoji(c){
+    if (c===0) return "☀️";
+    if ([1,2].includes(c)) return "🌤️";
+    if (c===3) return "☁️";
+    if ([45,48].includes(c)) return "🌫️";
+    if ([51,53,55,61,63,65,80,81,82].includes(c)) return "🌧️";
+    if ([71,73,75].includes(c)) return "❄️";
+    if ([95,96,99].includes(c)) return "⛈️";
+    return "🌀";
+  }
+
+  let currentWeatherData = null;
+
+  async function loadWeather(){
+    const province = document.getElementById('provinceSelect').value;
+    const errEl = document.getElementById('weatherError');
+    errEl.classList.add('hidden');
+    document.getElementById('chatProvince').value = province;
+    
+    try {
+      const url = `/api/weather?province=${encodeURIComponent(province)}`;
+      const data = await fetchJSON(url);
+      if (!data || data.error) {
+        errEl.textContent = data?.error || 'Không tải được dữ liệu thời tiết';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      currentWeatherData = data;
+      renderWeather(data);
+    } catch(e) {
+      errEl.textContent = 'Lỗi: ' + e.message;
+      errEl.classList.remove('hidden');
+    }
+  }
+
+  function renderWeather(data){
+    const cw = data.current_weather;
+    const currentEl = document.getElementById('weatherCurrent');
+    if (cw) {
+      currentEl.innerHTML = `
+        <div class="flex items-center gap-4 bg-blue-50 rounded-lg p-3">
+          <span class="text-4xl">${wmoEmoji(cw.weathercode)}</span>
+          <div>
+            <div class="text-2xl font-bold">${cw.temperature}°C</div>
+            <div class="text-sm text-gray-600">${WMO_TEXT[cw.weathercode] || '—'}</div>
+            <div class="text-xs text-gray-500">Gió: ${cw.windspeed} km/h</div>
+          </div>
+        </div>
+      `;
+    }
+    const daily = data.daily;
+    const forecastEl = document.getElementById('weatherForecast');
+    forecastEl.innerHTML = '';
+    if (daily?.time) {
+      const days = Math.min(7, daily.time.length);
+      for(let i=0; i<days; i++){
+        const date = new Date(daily.time[i]);
+        const code = daily.weathercode[i];
+        const div = document.createElement('div');
+        div.className = 'bg-gray-50 rounded-lg p-2 text-center text-sm';
+        div.innerHTML = `
+          <div class="font-medium text-xs text-gray-600">${date.toLocaleDateString('vi-VN',{weekday:'short', day:'numeric',month:'numeric'})}</div>
+          <div class="text-2xl my-1">${wmoEmoji(code)}</div>
+          <div class="text-xs text-gray-700">${daily.temperature_2m_min[i]}° - ${daily.temperature_2m_max[i]}°</div>
+          <div class="text-xs text-blue-600 mt-1">💧 ${daily.precipitation_sum[i] || 0}mm</div>
+        `;
+        forecastEl.appendChild(div);
+      }
+    }
+  }
+
   function makeLine(canvas, label){
     return new Chart(canvas.getContext('2d'), {
       type: 'line',
@@ -184,7 +348,6 @@
   const soilChart = makeLine(document.getElementById('soilChart'), 'Độ ẩm đất (%)');
 
   function applySecondStyle(chart){
-    // Kiểu stepped cho dữ liệu theo giây: rõ ràng, ít rung
     const ds = chart.data.datasets[0];
     ds.stepped = true;
     ds.tension = 0;
@@ -206,7 +369,6 @@
     document.getElementById(emptyId).style.display  = hasData ? 'none':'block';
   }
 
-  // ===== Current metrics =====
   const STALE_SECONDS = 90;
   async function loadCurrent(){
     const j = await fetchJSON('/api/current');
@@ -224,14 +386,12 @@
     }
   }
 
-  // ===== History charts =====
-  const SECOND_WINDOW_MINUTES = 5;   // cửa sổ hiển thị khi bucket=second
+  const SECOND_WINDOW_MINUTES = 5;
   function clampSecondWindow(range){
     const now = new Date();
     const fromMin = new Date(now.getTime() - SECOND_WINDOW_MINUTES*60*1000);
     const from = new Date(range.fromISO);
     const to   = new Date(range.toISO);
-    // nếu người dùng chọn khoảng quá dài, tự động co về 5 phút gần nhất
     if ((to - from) > SECOND_WINDOW_MINUTES*60*1000) {
       return { fromISO: fromMin.toISOString(), toISO: now.toISOString() };
     }
@@ -239,53 +399,38 @@
   }
 
   async function loadHistory(){
-    // luôn kéo "to" = thời điểm hiện tại (local) để realtime mượt
     document.getElementById('to').value = toLocalInputValue(new Date());
-
     let b = $bucket.value;
     let range = getRangeISO();
     if (b === 'second') range = clampSecondWindow(range);
-
     const url = new URL('/api/history', window.location.origin);
     url.searchParams.set('from', range.fromISO);
     url.searchParams.set('to', range.toISO);
     url.searchParams.set('bucket', b);
-
     const rows = await fetchJSON(url);
     if (!rows) return;
-
-    // chọn style
     const charts = [tempChart, humChart, soilChart];
     if (b === 'second') charts.forEach(applySecondStyle); else charts.forEach(applyDefaultStyle);
-
     const labels = rows.map(r => fmtLocalLabel(r.bucket_start));
     const temps  = rows.map(r => (r.avg_temp == null ? null : Number(r.avg_temp)));
     const hums   = rows.map(r => (r.avg_hum  == null ? null : Number(r.avg_hum)));
     const soils  = rows.map(r => (r.avg_soil == null ? null : Number(r.avg_soil)));
     const has = rows.length > 0;
-
     tempChart.data.labels = labels; tempChart.data.datasets[0].data = temps; tempChart.update('none');
     humChart.data.labels  = labels; humChart.data.datasets[0].data  = hums;  humChart.update('none');
     soilChart.data.labels = labels; soilChart.data.datasets[0].data = soils; soilChart.update('none');
-
     toggleEmpty('tempChart','tempEmpty',has);
     toggleEmpty('humChart','humEmpty',has);
     toggleEmpty('soilChart','soilEmpty',has);
-
     const spanMin = Math.round((new Date(range.toISO) - new Date(range.fromISO))/60000);
     $info.textContent = has ? `Điểm: ${rows.length} • Bucket: ${b} • Khoảng: ~${spanMin} phút` : `Chưa có dữ liệu trong khoảng này.`;
   }
 
-  // ===== Auto reload control =====
   let timerCurrent = null;
   let timerHistory = null;
-
   function startTimers(){
     stopTimers();
-    // Current luôn 2s để phát hiện stale nhanh
     timerCurrent = setInterval(loadCurrent, 2000);
-
-    // History theo cấu hình / hoặc ép 2s nếu đang ở chế độ Giây
     const base = Number($every.value || 5000);
     const interval = ($bucket.value === 'second') ? 2000 : base;
     timerHistory = setInterval(loadHistory, interval);
@@ -299,8 +444,150 @@
     if ($auto.checked) startTimers(); else stopTimers();
   }
 
-  // ===== Events & Init =====
+  let chatHistory = [];
+
+  function escapeHtml(s){
+    return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  }
+
+  function classifyByTag(text){
+    const tagMatch = text.match(/^\[(\w+)\]\s*/);
+    if (tagMatch) {
+      const tag = tagMatch[1].toUpperCase();
+      const content = text.replace(/^\[\w+\]\s*/, '');
+      const tagMap = {
+        'URGENT': 'urgent', 'WATER': 'water', 'LIGHT': 'light',
+        'RAIN': 'rain', 'PROTECT': 'protect', 'NUTRIENT': 'nutrient'
+      };
+      return { cls: tagMap[tag] || 'default', content: content };
+    }
+    return { cls: 'default', content: text };
+  }
+
+  function formatMarkdownToHtml(src){
+    if(!src) return "";
+    let text = src.replace(/\r\n/g,"\n");
+
+    const codeBlocks = [];
+    text = text.replace(/```([\s\S]*?)```/g, (_, code) => {
+      const i = codeBlocks.length;
+      codeBlocks.push(`<pre><code>${escapeHtml(code)}</code></pre>`);
+      return `[[CODE_${i}]]`;
+    });
+
+    text = text.replace(/^###\s+(.+)$/gm, (_, c) => `<h3>${escapeHtml(c)}</h3>`)
+      .replace(/^##\s+(.+)$/gm, (_, c) => `<h2>${escapeHtml(c)}</h2>`)
+      .replace(/^#\s+(.+)$/gm, (_, c) => `<h1>${escapeHtml(c)}</h1>`);
+
+    text = text.replace(/((?:^|\n)(?:[-*]\s.+\n?)+)/g, block => {
+      const lines = block.trim().split(/\n/).filter(Boolean);
+      const items = lines.map(line => {
+        let content = line.replace(/^[-*]\s*/, '').trim();
+        const classified = classifyByTag(content);
+        let html = classified.content
+          .replace(/\*\*(.+?)\*\*/g, (_, t) => `<strong>${escapeHtml(t)}</strong>`)
+          .replace(/`([^`]+)`/g, (_, t) => `<code>${escapeHtml(t)}</code>`);
+        return `<li class="${classified.cls}">${html}</li>`;
+      }).join('');
+      return `<ul class="advice-list">${items}</ul>`;
+    });
+
+    text = text.replace(/((?:^|\n)(?:\d+\.\s.+\n?)+)/g, block => {
+      const items = block.trim().split(/\n/).map(l => l.replace(/^\d+\.\s*/, '')).filter(Boolean);
+      return `<ol>${items.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ol>`;
+    });
+
+    const parts = text.split(/(<[^>]+>)/g);
+    text = parts.map(p => {
+      if (p.startsWith('<') && p.endsWith('>')) return p;
+      return p
+        .replace(/\*\*([^*]+)\*\*/g, (_, c) => `<strong>${escapeHtml(c)}</strong>`)
+        .replace(/`([^`]+)`/g, (_, c) => `<code>${escapeHtml(c)}</code>`);
+    }).join('');
+
+    const paras = text.split(/\n{2,}/).map(p => {
+      p = p.trim();
+      if (!p) return '';
+      if (/^<(h\d|ul|ol|pre)/i.test(p)) return p;
+      return `<p>${p}</p>`;
+    }).join('');
+
+    return paras.replace(/\[\[CODE_(\d+)\]\]/g, (_, i) => codeBlocks[+i]);
+  }
+
+  async function sendChatMessage() {
+    const input = document.getElementById('chatInput');
+    const message = input.value.trim();
+    if (!message) return;
+    
+    const plantType = document.getElementById('plantType').value.trim() || 'cây rau ăn lá';
+    const provinceInput = document.getElementById('chatProvince');
+    let province = provinceInput.value.trim();
+    
+    if (!province) {
+      province = document.getElementById('provinceSelect').value;
+      provinceInput.value = province;
+      if (!currentWeatherData) await loadWeather();
+    }
+    
+    const messagesDiv = document.getElementById('chatMessages');
+    const errorDiv = document.getElementById('chatError');
+    errorDiv.classList.add('hidden');
+    const userDiv = document.createElement('div');
+    userDiv.className = 'chat-msg user';
+    userDiv.textContent = message;
+    messagesDiv.appendChild(userDiv);
+    chatHistory.push({role: 'user', content: message});
+    input.value = '';
+    messagesDiv.scrollTop = messagesDiv.scrollHeight;
+
+    const typingDiv = document.createElement('div');
+    typingDiv.className = 'typing-indicator';
+    typingDiv.id = 'typing';
+    typingDiv.textContent = 'AI đang suy nghĩ...';
+    messagesDiv.appendChild(typingDiv);
+    messagesDiv.scrollTop = messagesDiv.scrollHeight;
+
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ message, plant_type: plantType, province, history: chatHistory })
+      });
+      const typing = document.getElementById('typing');
+      if (typing) typing.remove();
+      if (!response.ok) {
+        const errData = await response.json();
+        throw new Error(errData.error || `HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      const assistantDiv = document.createElement('div');
+      assistantDiv.className = 'chat-msg assistant';
+      assistantDiv.innerHTML = formatMarkdownToHtml(data.message);
+      messagesDiv.appendChild(assistantDiv);
+      chatHistory.push({role: 'assistant', content: data.message});
+      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    } catch(e) {
+      const typing = document.getElementById('typing');
+      if (typing) typing.remove();
+      errorDiv.textContent = 'Lỗi: ' + e.message;
+      errorDiv.classList.remove('hidden');
+      chatHistory.pop();
+    }
+  }
+
+  function clearChat() {
+    chatHistory = [];
+    const messagesDiv = document.getElementById('chatMessages');
+    messagesDiv.innerHTML = `
+      <div class="chat-msg assistant">
+        Xin chào! Tôi là trợ lý AI của SmartGarden. Tôi sẽ giúp bạn chăm sóc cây trồng dựa trên dữ liệu cảm biến và dự báo thời tiết. Hãy hỏi tôi bất cứ điều gì! 🌱
+      </div>
+    `;
+  }
+
   document.getElementById('apply').addEventListener('click', ()=>{ loadHistory(); syncTimers(); });
+  document.getElementById('loadWeatherBtn').addEventListener('click', loadWeather);
   $bucket.addEventListener('change', ()=>{ loadHistory(); syncTimers(); });
   $every.addEventListener('change', syncTimers);
   $auto.addEventListener('change', syncTimers);
@@ -309,6 +596,7 @@
   (async () => { 
     await loadCurrent(); 
     await loadHistory(); 
+    await loadWeather();
     syncTimers(); 
   })();
 </script>

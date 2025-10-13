@@ -2,56 +2,11 @@ from flask import Flask, request, jsonify, render_template
 from flask_mysqldb import MySQL
 from datetime import datetime, timezone, timedelta
 import os, json, traceback
-import MySQLdb 
+import requests
+from openai import OpenAI
+from dotenv import load_dotenv
 
-# ==== AUTO-BOOTSTRAP MYSQL/MARIADB (ADD-ONLY) ====
-def bootstrap_mysql_database():
-    """
-    Tạo database và bảng nếu chưa tồn tại.
-    Dùng MySQL/MariaDB native (mysqlclient) – không phụ thuộc Flask.
-    """
-    host = app.config.get("MYSQL_HOST", "localhost")
-    user = app.config.get("MYSQL_USER", "root")
-    passwd = app.config.get("MYSQL_PASSWORD", "")
-    dbname = app.config.get("MYSQL_DB", "smartgarden")
-
-    # 1) Kết nối tới server (chưa chọn DB) để CREATE DATABASE IF NOT EXISTS
-    conn = MySQLdb.connect(host=host, user=user, passwd=passwd, charset="utf8mb4")
-    conn.autocommit(True)
-    cur = conn.cursor()
-    cur.execute(f"CREATE DATABASE IF NOT EXISTS `{dbname}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
-    cur.close()
-    conn.close()
-
-    # 2) Kết nối vào DB vừa (hoặc sẵn) có để tạo bảng
-    conn = MySQLdb.connect(host=host, user=user, passwd=passwd, db=dbname, charset="utf8mb4")
-    conn.autocommit(True)
-    cur = conn.cursor()
-
-    # Bảng dữ liệu cảm biến – tương thích với code insert có sẵn
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS `sensor_logs` (
-            `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            `timestamp` DATETIME NOT NULL,
-            `temperature` FLOAT NULL,
-            `humidity` FLOAT NULL,
-            `soil_moisture` FLOAT NULL,
-            `light_state` TINYINT(1) NULL,
-            `pump_on` TINYINT(1) NULL,
-            PRIMARY KEY (`id`),
-            INDEX `idx_timestamp` (`timestamp`)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-    """)
-
-    # (Tuỳ chọn) chốt timezone session cho connection này (không bắt buộc)
-    # cur.execute("SET time_zone = '+07:00';")
-
-    cur.close()
-    conn.close()
-
-# GỌI KHỞI TẠO NGAY KHI APP KHỞI ĐỘNG (ADD-ONLY)
-bootstrap_mysql_database()
-
+load_dotenv() 
 
 app = Flask(__name__)
 
@@ -64,14 +19,23 @@ app.config.update(
 )
 mysql = MySQL(app)
 
+openai_client = None
+try:
+    openai_client = OpenAI(
+        api_key=os.environ.get("OPENAI_API_KEY"),
+        base_url=os.environ.get("OPENAI_BASE_URL")
+    )
+except Exception as e:
+    print(f"[WARN] OpenAI client không khởi tạo được: {e}")
+
 VN_TZ = timezone(timedelta(hours=7)) 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FAILED_LOG = os.path.join(BASE_DIR, "failed_ingest.log")
 
-LAST_DB_ERROR = None         
-PENDING_BUFFER = 0          
-LAST_INSERT_OK_AT = None      
+LAST_DB_ERROR = None
+PENDING_BUFFER = 0
+LAST_INSERT_OK_AT = None
 
 @app.after_request
 def add_header(resp):
@@ -80,29 +44,23 @@ def add_header(resp):
     return resp
 
 def iso_to_mysql_dt(s: str) -> str:
-    """
-    ISO-8601 ('2025-10-06T18:08:00+07:00' hoặc '...Z')
-    -> 'YYYY-MM-DD HH:MM:SS' THEO GMT+7 để lưu MySQL.
-    """
     if not s:
         return datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
     try:
-        s2 = s.replace("Z", "+00:00")       
-        dt = datetime.fromisoformat(s2)     
-        dt_vn = dt.astimezone(VN_TZ)       
+        s2 = s.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(s2)
+        dt_vn = dt.astimezone(VN_TZ)
         return dt_vn.strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
         return datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 def _append_failed(obj: dict):
-    """Ghi 1 dòng JSON vào file đệm nếu DB lỗi."""
     global PENDING_BUFFER
     with open(FAILED_LOG, "a", encoding="utf-8") as f:
         f.write(json.dumps(obj, ensure_ascii=False) + "\n")
     PENDING_BUFFER += 1
 
 def _count_failed_file():
-    """Đếm nhanh số dòng trong file đệm (khởi động)."""
     if not os.path.exists(FAILED_LOG):
         return 0
     count = 0
@@ -112,7 +70,6 @@ def _count_failed_file():
     return count
 
 def _try_insert_row(cur, rec):
-    """Thực hiện INSERT 1 record đã chuẩn hóa. Ném lỗi cho caller xử lý."""
     cur.execute("""
         INSERT INTO sensor_logs(timestamp, temperature, humidity, soil_moisture, light_state, pump_on)
         VALUES (%s, %s, %s, %s, %s, %s)
@@ -122,10 +79,6 @@ def _try_insert_row(cur, rec):
     ))
 
 def _drain_failed(max_batch=200):
-    """
-    Cố gắng ghi lại các record trong file đệm.
-    Ghi thành công thì bỏ, thất bại thì giữ lại.
-    """
     global PENDING_BUFFER, LAST_DB_ERROR, LAST_INSERT_OK_AT
     if not os.path.exists(FAILED_LOG):
         PENDING_BUFFER = 0
@@ -175,7 +128,6 @@ def _drain_failed(max_batch=200):
 
 PENDING_BUFFER = _count_failed_file()
 
-# ==== WEB ====
 @app.route("/")
 def home():
     return render_template("index.html")
@@ -187,7 +139,7 @@ def status():
         cur = mysql.connection.cursor()
         cur.execute("SELECT 1")
         cur.fetchone()
-    except Exception as e:
+    except Exception:
         db_ok = False
 
     return jsonify({
@@ -309,6 +261,180 @@ def history():
 @app.route("/favicon.ico")
 def favicon():
     return ("", 204)
+
+@app.route("/api/weather")
+def weather():
+    province = request.args.get("province", "Hà Nội")
+    lat = request.args.get("lat")
+    lon = request.args.get("lon")
+    
+    try:
+        if not lat or not lon:
+            geocode_result = geocode_province(province)
+            if not geocode_result:
+                return jsonify({"error": "Không tìm thấy tọa độ cho tỉnh đã chọn"}), 404
+            lat = geocode_result["lat"]
+            lon = geocode_result["lon"]
+        
+        weather_url = (
+            f"https://api.open-meteo.com/v1/forecast?"
+            f"latitude={lat}&longitude={lon}"
+            f"&current_weather=true&timezone=auto"
+            f"&daily=weathercode,temperature_2m_min,temperature_2m_max,"
+            f"precipitation_sum,precipitation_probability_max,windspeed_10m_max,uv_index_max"
+        )
+        
+        resp = requests.get(weather_url, timeout=10)
+        if not resp.ok:
+            return jsonify({"error": f"Weather API error: {resp.status_code}"}), 500
+        
+        data = resp.json()
+        return jsonify(data)
+        
+    except Exception as e:
+        app.logger.exception("[WEATHER] Error fetching weather")
+        return jsonify({"error": str(e)}), 500
+
+def geocode_province(province_name):
+    def strip_type(s):
+        import re
+        return re.sub(r'^\s*(tỉnh|tp\.?|thành phố)\s+', '', s, flags=re.IGNORECASE).strip()
+    
+    def remove_diacritics(s):
+        import unicodedata
+        s = unicodedata.normalize('NFD', s)
+        s = ''.join(c for c in s if unicodedata.category(c) != 'Mn')
+        s = s.replace('đ', 'd').replace('Đ', 'D')
+        return s
+    
+    def normalize_name(s):
+        return remove_diacritics(s).replace('-', ' ').replace('  ', ' ').strip()
+    
+    variants = list(set([
+        province_name.strip(),
+        strip_type(province_name),
+        normalize_name(province_name),
+        normalize_name(strip_type(province_name))
+    ]))
+    
+    for variant in variants:
+        url = (
+            f"https://geocoding-api.open-meteo.com/v1/search?"
+            f"name={requests.utils.quote(variant)}&count=5&language=en&format=json&country=VN"
+        )
+        try:
+            resp = requests.get(url, timeout=5)
+            if resp.ok:
+                data = resp.json()
+                if data.get("results"):
+                    vn_results = [r for r in data["results"] if r.get("country_code") == "VN"]
+                    if vn_results:
+                        pick = next((r for r in vn_results if r.get("feature_code") in ["ADM1", "PPLA", "PPLC"]), vn_results[0])
+                        return {
+                            "lat": pick["latitude"],
+                            "lon": pick["longitude"],
+                            "label": f"{pick['name']}{', ' + pick['admin1'] if pick.get('admin1') else ''}"
+                        }
+        except:
+            continue
+    
+    return None
+
+@app.route("/api/chat", methods=["POST"])
+def chat():
+    if not openai_client:
+        return jsonify({"error": "AI service not configured"}), 503
+
+    try:
+        data = request.get_json(force=True)
+        msg = data.get("message", "")
+        plant = data.get("plant_type", "cây rau ăn lá")
+        province = data.get("province", "Hà Nội")
+        history = data.get("history", [])
+
+        cur = mysql.connection.cursor()
+        cur.execute("""SELECT temperature, humidity, soil_moisture, light_state, pump_on, timestamp
+                       FROM sensor_logs ORDER BY timestamp DESC LIMIT 1""")
+        sensor = cur.fetchone()
+
+        weather = None
+        try:
+            from urllib.parse import quote
+            url = f"https://geocoding-api.open-meteo.com/v1/search?name={quote(province)}&count=1&country=VN"
+            r = requests.get(url, timeout=5)
+            if r.ok and r.json().get("results"):
+                lat = r.json()["results"][0]["latitude"]
+                lon = r.json()["results"][0]["longitude"]
+                wurl = (f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+                        f"&current_weather=true&timezone=auto"
+                        f"&daily=temperature_2m_min,temperature_2m_max,precipitation_sum,uv_index_max")
+                w = requests.get(wurl, timeout=5)
+                if w.ok:
+                    weather = w.json()
+        except:
+            pass
+
+        context = build_ai_context(sensor, weather, plant, province)
+
+        messages = [
+            {"role": "system", "content": f"""Bạn là chuyên gia nông nghiệp thông minh cho hệ thống SmartGarden.
+Nhiệm vụ: đưa ra hướng dẫn chăm sóc cây dựa trên dữ liệu cảm biến và dự báo thời tiết.
+
+{context}
+
+QUY TẮC FORMAT:
+1. Sử dụng **text** để in đậm
+2. Mỗi lời khuyên bắt đầu bằng "- " và TAG đơn giản:
+   - [URGENT] cho hành động cần làm ngay
+   - [WATER] cho tưới nước
+   - [LIGHT] cho ánh sáng
+   - [RAIN] cho mưa
+   - [PROTECT] cho phòng bệnh
+   - [NUTRIENT] cho bón phân
+3. Trả lời ngắn gọn, tiếng Việt
+
+Ví dụ cho câu trả lời:
+
+Đưa ra **một lời nói tóm gọn nhất về tình hình hiện tại**.
+
+**Khuyến nghị:**
+- [URGENT] Mô tả hành động khẩn cấp nếu có
+- [WATER] Lời khuyên về nước tưới (nếu cần)
+- [LIGHT] Lời khuyên về ánh sáng (nếu cần)
+- [RAIN] Lời khuyên liên quan mưa/thoát nước (nếu cần)
+- [PROTECT] Khuyến nghị phòng bệnh/nấm/sâu (nếu cần)
+- [NUTRIENT] Khuyến nghị về phân bón hoặc dưỡng chất (nếu cần)
+"""}
+        ]
+
+        if history: messages.extend(history[-10:])
+        messages.append({"role": "user", "content": msg})
+
+        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        resp = openai_client.chat.completions.create(
+            model=model, messages=messages, temperature=0.7, max_tokens=600
+        )
+        text = resp.choices[0].message.content
+        return jsonify({"success": True, "message": text, "context": {"sensor": sensor, "has_weather": bool(weather)}})
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+def build_ai_context(sensor, weather, plant, province):
+    c = [f"LOẠI CÂY TRỒNG: {plant}", f"ĐỊA ĐIỂM: {province}"]
+    if sensor:
+        c.append("\nDỮ LIỆU CẢM BIẾN:")
+        c.append(f"- Nhiệt độ: {sensor['temperature']}°C")
+        c.append(f"- Độ ẩm không khí: {sensor['humidity']}%")
+        c.append(f"- Độ ẩm đất: {sensor['soil_moisture']}%")
+        c.append(f"- Ánh sáng: {'Có' if sensor['light_state']==1 else 'Không'}")
+        c.append(f"- Bơm: {'Đang chạy' if sensor['pump_on']==1 else 'Tắt'}")
+    if weather and weather.get("daily"):
+        d = weather["daily"]
+        c.append("\nDỰ BÁO 3 NGÀY TỚI:")
+        for i in range(min(3,len(d["time"]))):
+            c.append(f"- {d['time'][i]}: {d['temperature_2m_min'][i]}–{d['temperature_2m_max'][i]}°C, mưa {d['precipitation_sum'][i]} mm, UV {d['uv_index_max'][i]}")
+    return "\n".join(c)
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
